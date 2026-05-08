@@ -9,10 +9,11 @@ import (
 // User 用户表
 type User struct {
 	gorm.Model
-	Name     string `gorm:"size:32;not null"`
-	Email    string `gorm:"unique;not null"`
-	Password string `gorm:"not null"`
-	Posts    []Post `gorm:"foreignKey:UserID"`
+	Name      string `gorm:"size:32;not null"`
+	Email     string `gorm:"unique;not null"`
+	Password  string `gorm:"not null"`
+	Posts     []Post `gorm:"foreignKey:UserID"`
+	PostCount int    `gorm:"default:0"`
 }
 
 // Post 文章表
@@ -25,6 +26,37 @@ type Post struct {
 	Comments []Comment `gorm:"foreignKey:PostID"`
 }
 
+func (p *Post) AfterCreate(tx *gorm.DB) error {
+	// 更新对应用户的文章数量 +1
+	return tx.Model(&User{}).
+		Where("id = ?", p.UserID).
+		UpdateColumn("post_count", gorm.Expr("post_count + 1")).Error
+}
+
+func createPost(db *gorm.DB) error {
+	post := []Post{
+		{
+			Title:   "我的第一篇博客",
+			Content: "这是使用GORM编写的博客内容～",
+			UserID:  1, // 假设用户ID为1
+		},
+		{
+			Title:   "我的第二篇博客",
+			Content: "这是使用GORM编写的第二篇博客内容～",
+			UserID:  1, // 假设用户ID为1
+		},
+	}
+
+	db.Create(&post)
+	var user User
+	err := db.First(&user, post[0].UserID).Error
+	if err != nil {
+		return err
+	}
+	println("用户:", user.Name, "的文章数量:", user.PostCount)
+	return nil
+}
+
 // Comment 评论表
 type Comment struct {
 	gorm.Model
@@ -35,7 +67,10 @@ type Comment struct {
 
 func main() {
 	db := createTable()
-	addData(db)
+	//addData(db)
+	//selectPost(db)
+	//selectMaxCommentPost(db)
+	createPost(db)
 }
 
 // 🔥 修复：返回 *gorm.DB 指针（关键！）
@@ -125,4 +160,30 @@ func addData(db *gorm.DB) {
 	}
 
 	println("\n✅ 所有数据插入成功（事务已提交）！")
+}
+
+func selectPost(db *gorm.DB) {
+	var user User
+	err := db.Preload("Posts").Preload("Posts.Comments").First(&user, 1).Error
+	if err != nil {
+		panic("查询用户失败: " + err.Error())
+	}
+
+	println("用户:", user.Name)
+	for _, post := range user.Posts {
+		println("  文章:", post.Title)
+		for _, comment := range post.Comments {
+			println("    评论:", comment.Content)
+		}
+	}
+
+}
+func selectMaxCommentPost(db *gorm.DB) {
+	var post Post
+	sql := "SELECT * from posts JOIN (SELECT COUNT(*) ,post_id FROM comments GROUP BY post_id LIMIT 1) a WHERE a.post_id = posts.id"
+	err := db.Raw(sql).Scan(&post).Error
+	if err != nil {
+		panic("查询评论最多的文章失败: " + err.Error())
+	}
+	println("评论最多的文章:", post.Title)
 }
